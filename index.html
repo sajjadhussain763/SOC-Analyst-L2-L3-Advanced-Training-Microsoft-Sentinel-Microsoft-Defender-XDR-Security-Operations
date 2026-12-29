@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SOC Analyst L2/L3 Advanced Training – Microsoft Sentinel, Defender XDR &amp; Security Operations</title>
+    <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+    <header class="topbar">
+        <div class="brand">
+            <div class="logo-badge">SOC</div>
+            <div>
+                <h1>SOC Analyst L2/L3 Advanced Training</h1>
+                <p class="subtitle">Microsoft Sentinel, Microsoft Defender XDR &amp; Security Operations</p>
+            </div>
+        </div>
+        <div class="topbar-actions">
+            <div class="progress-wrap">
+                <span id="progress-text">0% Complete</span>
+                <div class="progress-bar"><div id="progress-fill"></div></div>
+            </div>
+            <button class="btn-primary" onclick="document.getElementById('pdf-upload').click()">+ Add PDF Session</button>
+            <input type="file" id="pdf-upload" accept="application/pdf" hidden onchange="handlePdfUpload(event)" />
+        </div>
+    </header>
+
+    <div class="layout">
+        <aside class="sidebar">
+            <div class="search-box">
+                <input type="text" id="search-input" placeholder="Search lessons, KQL, topics..." oninput="renderSidebar()" />
+            </div>
+            <div id="curriculum-list"></div>
+        </aside>
+
+        <main class="content-area">
+            <div id="lesson-view"></div>
+        </main>
+    </div>
+
+    <script src="data.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>
