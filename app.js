@@ -111,8 +111,11 @@ function selectLesson(id) {
     const pdfSrc = lesson.pdfDataUrl || (lesson.pdfPath ? lesson.pdfPath : '');
     const pdfEmbed = pdfSrc ? `
         <div style="margin-top:20px;">
-            <a href="${escapeHtml(pdfSrc)}" target="_blank" rel="noopener noreferrer" class="btn-secondary" style="display:inline-block;text-decoration:none;margin-bottom:10px;">Open Source PDF in New Tab</a>
-            <iframe class="pdf-frame" src="${escapeHtml(pdfSrc)}" title="${escapeHtml(lesson.pdfName)}"></iframe>
+            <div class="pdf-toolbar">
+                <button id="fullscreen-pdf-btn" class="btn-primary" type="button">⛶ Fullscreen Preview</button>
+                <a href="${escapeHtml(pdfSrc)}" target="_blank" rel="noopener noreferrer" class="btn-secondary" style="display:inline-block;text-decoration:none;">Open Source PDF in New Tab</a>
+            </div>
+            <iframe class="pdf-frame" src="${escapeHtml(pdfSrc)}" title="${escapeHtml(lesson.pdfName)}" allowfullscreen></iframe>
         </div>
     ` : '';
 
@@ -134,6 +137,11 @@ function selectLesson(id) {
         </div>
     `;
 
+    const fullscreenBtn = document.getElementById('fullscreen-pdf-btn');
+    if (fullscreenBtn && pdfSrc) {
+        fullscreenBtn.addEventListener('click', () => openPdfFullscreen(pdfSrc, lesson.pdfName || lesson.title));
+    }
+
     const prevBtn = document.getElementById('prev-btn');
     if (idx > 0) prevBtn.addEventListener('click', () => selectLesson(all[idx - 1].id));
 
@@ -142,6 +150,76 @@ function selectLesson(id) {
     nextBtn.addEventListener('click', () => completeAndNext(lesson.id, nextId));
 
     renderSidebar();
+}
+
+function ensurePdfModal() {
+    let modal = document.getElementById('pdf-modal');
+    if (modal) return modal;
+
+    modal = document.createElement('div');
+    modal.id = 'pdf-modal';
+    modal.className = 'pdf-modal';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.innerHTML = `
+        <div class="pdf-modal-header">
+            <span id="pdf-modal-title" class="pdf-modal-title">PDF Preview</span>
+            <div class="pdf-modal-actions">
+                <a id="pdf-modal-open" href="#" target="_blank" rel="noopener noreferrer" class="btn-secondary" style="text-decoration:none;">Open in New Tab</a>
+                <button id="pdf-modal-native-fs" class="btn-secondary" type="button">Expand Screen</button>
+                <button id="pdf-modal-close" class="btn-primary" type="button">✕ Close (Esc)</button>
+            </div>
+        </div>
+        <iframe id="pdf-modal-frame" class="pdf-modal-frame" title="Fullscreen PDF Preview" allowfullscreen></iframe>
+    `;
+    document.body.appendChild(modal);
+
+    document.getElementById('pdf-modal-close').addEventListener('click', closePdfFullscreen);
+    document.getElementById('pdf-modal-native-fs').addEventListener('click', toggleNativeFullscreen);
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && modal.classList.contains('open')) {
+            closePdfFullscreen();
+        }
+    });
+    document.addEventListener('fullscreenchange', updateNativeFsLabel);
+
+    return modal;
+}
+
+function updateNativeFsLabel() {
+    const btn = document.getElementById('pdf-modal-native-fs');
+    if (!btn) return;
+    btn.textContent = document.fullscreenElement ? 'Exit Expand' : 'Expand Screen';
+}
+
+function toggleNativeFullscreen() {
+    const modal = ensurePdfModal();
+    if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+    } else if (modal.requestFullscreen) {
+        modal.requestFullscreen().catch(() => {});
+    }
+}
+
+function openPdfFullscreen(src, title) {
+    const modal = ensurePdfModal();
+    document.getElementById('pdf-modal-title').textContent = title || 'PDF Preview';
+    document.getElementById('pdf-modal-open').setAttribute('href', src);
+    document.getElementById('pdf-modal-frame').setAttribute('src', src);
+    modal.classList.add('open');
+    document.body.style.overflow = 'hidden';
+    updateNativeFsLabel();
+}
+
+function closePdfFullscreen() {
+    const modal = document.getElementById('pdf-modal');
+    if (!modal) return;
+    if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+    }
+    modal.classList.remove('open');
+    document.getElementById('pdf-modal-frame').removeAttribute('src');
+    document.body.style.overflow = '';
 }
 
 function checkQuiz(btn, isCorrect) {
