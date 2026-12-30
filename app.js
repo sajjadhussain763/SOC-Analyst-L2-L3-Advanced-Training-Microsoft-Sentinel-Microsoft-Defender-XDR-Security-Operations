@@ -27,12 +27,36 @@ let completed = safeReadStorage('soc_completed', []);
 let pdfOverrides = safeReadStorage('soc_pdf_overrides', {});
 let deletedBuiltInIds = safeReadStorage('soc_deleted_lessons', []);
 let moduleQuizResults = safeReadStorage('soc_module_quiz_results', {});
+let moduleNameOverrides = safeReadStorage('soc_module_names', {});
 
 let activeId = null;
+let activeSummaryModule = null;
 let activeQuizModule = null;
 let quizDraftAnswers = {};
 let quizSubmitted = false;
 let toastTimer = null;
+
+function getModuleDisplayName(moduleKey) {
+    return moduleNameOverrides[moduleKey] || moduleKey;
+}
+
+function getAvailableModules() {
+    const keys = [];
+    const seen = new Set();
+    for (const l of INITIAL_LESSONS) {
+        if (!seen.has(l.module)) {
+            seen.add(l.module);
+            keys.push(l.module);
+        }
+    }
+    for (const l of customLessons) {
+        if (!seen.has(l.module)) {
+            seen.add(l.module);
+            keys.push(l.module);
+        }
+    }
+    return keys;
+}
 
 function escapeHtml(str) {
     return String(str)
@@ -115,7 +139,7 @@ function toggleComplete(id, e) {
 
     if (modName && !wasModComplete && isModuleComplete(modName)) {
         const quizData = getModuleInterviewQuiz(modName, getModuleLessons(modName));
-        showToast(`Module completed! Opening ${quizData.title} (${quizData.questions.length} questions).`, 'success');
+        showToast(`Completed "${getModuleDisplayName(modName)}"! Opening Module Quiz (${quizData.questions.length} questions).`, 'success');
         openModuleQuiz(modName);
     }
 }
@@ -135,7 +159,7 @@ function completeAndNext(id, nextId) {
 
     if (modName && !wasModComplete && isModuleComplete(modName)) {
         const quizData = getModuleInterviewQuiz(modName, getModuleLessons(modName));
-        showToast(`Module completed! ${quizData.questions.length}-question Interview Prep Quiz is ready.`, 'success');
+        showToast(`Completed "${getModuleDisplayName(modName)}"! ${quizData.questions.length}-question Module Quiz is ready.`, 'success');
         openModuleQuiz(modName);
         return;
     }
@@ -150,12 +174,16 @@ function completeAndNext(id, nextId) {
 function renderSidebar() {
     const q = document.getElementById('search-input').value.toLowerCase();
     const container = document.getElementById('curriculum-list');
-    const all = getAllLessons().filter(l =>
-        l.title.toLowerCase().includes(q) ||
-        l.module.toLowerCase().includes(q) ||
-        (l.pdfName || '').toLowerCase().includes(q) ||
-        (l.content || '').toLowerCase().includes(q)
-    );
+    const all = getAllLessons().filter(l => {
+        const displayMod = getModuleDisplayName(l.module).toLowerCase();
+        return (
+            l.title.toLowerCase().includes(q) ||
+            l.module.toLowerCase().includes(q) ||
+            displayMod.includes(q) ||
+            (l.pdfName || '').toLowerCase().includes(q) ||
+            (l.content || '').toLowerCase().includes(q)
+        );
+    });
 
     const groups = {};
     all.forEach(l => {
@@ -165,14 +193,51 @@ function renderSidebar() {
 
     container.innerHTML = '';
     Object.entries(groups).forEach(([mod, items]) => {
+        const displayMod = getModuleDisplayName(mod);
+        const modRow = document.createElement('div');
+        modRow.className = 'module-header-row';
+
         const modEl = document.createElement('div');
         modEl.className = 'module-header';
-        modEl.textContent = mod;
-        container.appendChild(modEl);
+        modEl.textContent = displayMod;
+
+        const renameModBtn = document.createElement('button');
+        renameModBtn.type = 'button';
+        renameModBtn.className = 'module-rename-btn';
+        renameModBtn.title = `Rename "${displayMod}"`;
+        renameModBtn.setAttribute('aria-label', `Rename module ${displayMod}`);
+        renameModBtn.textContent = '✎';
+        renameModBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            openRenameModuleDialog(mod);
+        });
+
+        modRow.appendChild(modEl);
+        modRow.appendChild(renameModBtn);
+        container.appendChild(modRow);
+
+        // Module Summary — always first item before Session 1
+        if (typeof getModuleSummary === 'function') {
+            const sumRow = document.createElement('div');
+            sumRow.className = `sidebar-summary-item ${activeSummaryModule === mod ? 'active' : ''}`;
+            sumRow.addEventListener('click', () => openModuleSummary(mod));
+
+            const sumIcon = document.createElement('span');
+            sumIcon.className = 'sidebar-summary-icon';
+            sumIcon.textContent = '◈';
+
+            const sumMeta = document.createElement('div');
+            sumMeta.className = 'lesson-meta';
+            sumMeta.innerHTML = `<h4>Module Summary</h4><span>Overview • First page of module</span>`;
+
+            sumRow.appendChild(sumIcon);
+            sumRow.appendChild(sumMeta);
+            container.appendChild(sumRow);
+        }
 
         items.forEach(item => {
             const row = document.createElement('div');
-            row.className = `lesson-item ${item.id === activeId && !activeQuizModule ? 'active' : ''}`;
+            row.className = `lesson-item ${item.id === activeId && !activeQuizModule && !activeSummaryModule ? 'active' : ''}`;
             row.addEventListener('click', () => selectLesson(item.id));
 
             const cb = document.createElement('input');
@@ -189,9 +254,11 @@ function renderSidebar() {
             container.appendChild(row);
         });
 
-        if (isModuleComplete(mod) && typeof getModuleInterviewQuiz === 'function') {
+        // Module-End Quiz — always shown at the end of every module after all sessions
+        if (typeof getModuleInterviewQuiz === 'function') {
             const quizInfo = getModuleInterviewQuiz(mod, getModuleLessons(mod));
             const saved = moduleQuizResults[mod];
+            const modDone = isModuleComplete(mod);
             const quizRow = document.createElement('div');
             quizRow.className = `sidebar-quiz-item ${activeQuizModule === mod ? 'active' : ''}`;
             quizRow.addEventListener('click', () => openModuleQuiz(mod));
@@ -203,9 +270,9 @@ function renderSidebar() {
             const meta = document.createElement('div');
             meta.className = 'lesson-meta';
             const statusText = saved
-                ? `Best: ${saved.bestScore}/${saved.totalQuestions} (${saved.bestPercent}%) • Retake available`
-                : `${quizInfo.questions.length} Questions • Ready`;
-            meta.innerHTML = `<h4>Interview Prep Quiz</h4><span>${escapeHtml(statusText)}</span>`;
+                ? `${quizInfo.questions.length} Qs • Best: ${saved.bestScore}/${saved.totalQuestions} (${saved.bestPercent}%)`
+                : `${quizInfo.questions.length} Questions • ${modDone ? 'Completed — Ready' : 'Module Quiz'}`;
+            meta.innerHTML = `<h4>Module Quiz</h4><span>${escapeHtml(statusText)}</span>`;
 
             quizRow.appendChild(icon);
             quizRow.appendChild(meta);
@@ -228,6 +295,7 @@ function renderSidebar() {
 
 function renderEmptyState() {
     activeId = null;
+    activeSummaryModule = null;
     activeQuizModule = null;
     const view = document.getElementById('lesson-view');
     view.innerHTML = `
@@ -262,6 +330,7 @@ function selectLesson(id) {
     const resolvedIdx = idx >= 0 ? idx : 0;
 
     activeId = lesson.id;
+    activeSummaryModule = null;
     activeQuizModule = null;
 
     const quizHtml = lesson.quiz ? `
@@ -275,12 +344,16 @@ function selectLesson(id) {
     ` : '';
 
     const pdfSrc = lesson.pdfDataUrl || (lesson.pdfPath ? lesson.pdfPath : '');
+    const moveBtnHtml = lesson.isCustom
+        ? `<button id="move-pdf-btn" class="btn-secondary" type="button">⇄ Move to Another Module</button>`
+        : '';
     const pdfEmbed = pdfSrc ? `
         <div style="margin-top:20px;">
             <div class="pdf-toolbar">
                 <button id="fullscreen-pdf-btn" class="btn-primary" type="button">⛶ Fullscreen Preview</button>
                 <a href="${escapeHtml(pdfSrc)}" target="_blank" rel="noopener noreferrer" class="btn-secondary" style="display:inline-block;text-decoration:none;">Open Source PDF in New Tab</a>
                 <button id="rename-pdf-btn" class="btn-secondary" type="button">✎ Rename PDF</button>
+                ${moveBtnHtml}
                 <button id="delete-pdf-btn" class="btn-danger" type="button">🗑 Delete PDF</button>
             </div>
             <iframe class="pdf-frame" src="${escapeHtml(pdfSrc)}" title="${escapeHtml(lesson.pdfName)}" allowfullscreen></iframe>
@@ -298,15 +371,16 @@ function selectLesson(id) {
                 <div>
                     <strong>Module Complete!</strong> ${escapeHtml(summary)}
                 </div>
-                <button id="open-mod-quiz-btn" class="btn-primary" type="button">${saved ? 'View / Retake Interview Quiz' : 'Start Interview Quiz'}</button>
+                <button id="open-mod-quiz-btn" class="btn-primary" type="button">${saved ? 'View / Retake Module Quiz' : 'Start Module Quiz'}</button>
             </div>
         `;
     })() : '';
 
+    const displayMod = getModuleDisplayName(lesson.module);
     const view = document.getElementById('lesson-view');
     view.innerHTML = `
         <div class="lesson-header">
-            <span class="module-tag">${escapeHtml(lesson.module)}</span>
+            <span class="module-tag">${escapeHtml(displayMod)}</span>
             <h2>${escapeHtml(lesson.title)}</h2>
             <p style="color:var(--muted); font-size:13px;">Source Document: ${escapeHtml(lesson.pdfName)} • ${escapeHtml(lesson.duration)}</p>
         </div>
@@ -330,6 +404,11 @@ function selectLesson(id) {
     const renameBtn = document.getElementById('rename-pdf-btn');
     if (renameBtn) {
         renameBtn.addEventListener('click', () => openRenameDialog(lesson));
+    }
+
+    const moveBtn = document.getElementById('move-pdf-btn');
+    if (moveBtn) {
+        moveBtn.addEventListener('click', () => openMovePdfDialog(lesson));
     }
 
     const deleteBtn = document.getElementById('delete-pdf-btn');
@@ -584,12 +663,234 @@ function restoreHiddenBuiltInPdfs() {
     showToast(`Restored ${count} hidden PDF session(s).`, 'success');
 }
 
+function openMovePdfDialog(lesson) {
+    if (!lesson || !lesson.isCustom) return;
+    const backdrop = getOrCreateDialog();
+    const available = getAvailableModules();
+    const currentKey = lesson.module;
+    const currentName = getModuleDisplayName(currentKey);
+
+    const optionsHtml = available.map(modKey => {
+        const display = getModuleDisplayName(modKey);
+        const isCurrent = modKey === currentKey;
+        return `<option value="${escapeHtml(modKey)}" ${isCurrent ? 'disabled' : ''}>${escapeHtml(display)}${isCurrent ? ' (Current)' : ''}</option>`;
+    }).join('');
+
+    const hasOtherModules = available.some(k => k !== currentKey);
+
+    backdrop.innerHTML = `
+        <div class="dialog-box">
+            <h3>Move PDF to Another Module</h3>
+            <p>Move <strong>${escapeHtml(lesson.title)}</strong> (<code>${escapeHtml(lesson.pdfName)}</code>) from <strong>${escapeHtml(currentName)}</strong> to another module.</p>
+            <div class="dialog-field">
+                <label for="move-module-select">Destination Module</label>
+                <select id="move-module-select">${optionsHtml}</select>
+            </div>
+            <div class="dialog-note">The original PDF file, filename, content, and completion status are preserved without duplicating the file.</div>
+            <div id="move-error" class="dialog-error">${hasOtherModules ? '' : 'No other modules are available yet.'}</div>
+            <div class="dialog-actions">
+                <button id="move-cancel-btn" type="button" class="btn-secondary">Cancel</button>
+                <button id="move-confirm-btn" type="button" class="btn-primary" ${hasOtherModules ? '' : 'disabled'}>Move PDF</button>
+            </div>
+        </div>
+    `;
+    backdrop.classList.add('open');
+
+    const selectEl = document.getElementById('move-module-select');
+    const firstOther = available.find(k => k !== currentKey);
+    if (firstOther) selectEl.value = firstOther;
+
+    document.getElementById('move-cancel-btn').addEventListener('click', closeDialog);
+    document.getElementById('move-confirm-btn').addEventListener('click', () => {
+        const errEl = document.getElementById('move-error');
+        const targetKey = selectEl.value;
+        if (!targetKey || targetKey === currentKey) {
+            errEl.textContent = 'Please select a different destination module.';
+            return;
+        }
+
+        const idx = customLessons.findIndex(l => l.id === lesson.id);
+        if (idx < 0) {
+            errEl.textContent = 'Could not locate this uploaded PDF session in storage.';
+            return;
+        }
+
+        const previousCustom = customLessons[idx];
+        customLessons[idx] = { ...previousCustom, module: targetKey };
+
+        if (!safeWriteStorage('soc_custom_lessons', customLessons)) {
+            customLessons[idx] = previousCustom;
+            errEl.textContent = 'Failed to save move to browser storage. No data was changed.';
+            return;
+        }
+
+        closeDialog();
+        updateProgress();
+        selectLesson(lesson.id);
+        showToast(
+            `Moved "${lesson.pdfName}" from "${currentName}" to "${getModuleDisplayName(targetKey)}".`,
+            'success'
+        );
+    });
+}
+
+function openRenameModuleDialog(moduleKey) {
+    const backdrop = getOrCreateDialog();
+    const currentName = getModuleDisplayName(moduleKey);
+
+    backdrop.innerHTML = `
+        <div class="dialog-box">
+            <h3>Rename Module</h3>
+            <div class="dialog-field">
+                <label for="rename-module-input">New Module Name</label>
+                <input id="rename-module-input" type="text" value="${escapeHtml(currentName)}" maxlength="120" />
+            </div>
+            <div class="dialog-note">All sessions, PDFs, summaries, quizzes, and saved progress linked to this module will be preserved without creating a new module.</div>
+            <div id="rename-module-error" class="dialog-error"></div>
+            <div class="dialog-actions">
+                <button id="rename-module-cancel" type="button" class="btn-secondary">Cancel</button>
+                <button id="rename-module-save" type="button" class="btn-primary">Save</button>
+            </div>
+        </div>
+    `;
+    backdrop.classList.add('open');
+
+    const inputEl = document.getElementById('rename-module-input');
+    const errEl = document.getElementById('rename-module-error');
+    inputEl.focus();
+    inputEl.select();
+
+    document.getElementById('rename-module-cancel').addEventListener('click', closeDialog);
+
+    const saveModuleRename = () => {
+        const nextName = inputEl.value.trim();
+        if (!nextName) {
+            errEl.textContent = 'Module name cannot be empty.';
+            inputEl.focus();
+            return;
+        }
+        if (nextName.length > 120) {
+            errEl.textContent = 'Module name must be 120 characters or fewer.';
+            inputEl.focus();
+            return;
+        }
+
+        const duplicate = getAvailableModules().find(
+            k => k !== moduleKey && getModuleDisplayName(k).toLowerCase() === nextName.toLowerCase()
+        );
+        if (duplicate) {
+            errEl.textContent = 'Another module already uses that name. Please choose a unique name.';
+            inputEl.focus();
+            return;
+        }
+
+        if (nextName === moduleKey) {
+            delete moduleNameOverrides[moduleKey];
+        } else {
+            moduleNameOverrides[moduleKey] = nextName;
+        }
+
+        if (!safeWriteStorage('soc_module_names', moduleNameOverrides)) {
+            errEl.textContent = 'Could not save module name to browser storage.';
+            return;
+        }
+
+        closeDialog();
+        if (activeSummaryModule === moduleKey) {
+            openModuleSummary(moduleKey);
+        } else if (activeQuizModule === moduleKey) {
+            renderModuleQuizView(moduleKey);
+        } else if (activeId) {
+            selectLesson(activeId);
+        } else {
+            renderSidebar();
+        }
+        showToast(`Module renamed to "${nextName}".`, 'success');
+    };
+
+    document.getElementById('rename-module-save').addEventListener('click', saveModuleRename);
+    inputEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveModuleRename(); });
+}
+
+function openModuleSummary(moduleKey) {
+    if (typeof getModuleSummary !== 'function') {
+        showToast('Module summary helper failed to load.', 'error');
+        return;
+    }
+
+    activeSummaryModule = moduleKey;
+    activeQuizModule = null;
+    const modLessons = getModuleLessons(moduleKey);
+    const displayMod = getModuleDisplayName(moduleKey);
+    const summary = getModuleSummary(moduleKey, modLessons, displayMod);
+
+    const topicsHtml = summary.topics.length
+        ? `<ul>${summary.topics.map(t => `<li>${escapeHtml(t)}</li>`).join('')}</ul>`
+        : `<p style="color:var(--muted);">No topics listed yet.</p>`;
+
+    const sessionsHtml = summary.sessions.length
+        ? `<div class="summary-sessions">${summary.sessions.map(s => `
+            <button type="button" class="summary-session-btn" data-lesson-id="${escapeHtml(s.id)}">
+                <span><strong>${escapeHtml(s.title)}</strong>${s.isCustom ? ' <span class="badge p3">Uploaded</span>' : ''}</span>
+                <span class="summary-session-meta">${completed.includes(s.id) ? '✓ Completed' : escapeHtml(s.duration)}</span>
+            </button>
+          `).join('')}</div>`
+        : `<p style="color:var(--muted);">No sessions currently in this module.</p>`;
+
+    const takeawaysHtml = summary.takeaways.length
+        ? `<h3>Essential Takeaways</h3><ul>${summary.takeaways.map(t => `<li>${escapeHtml(t)}</li>`).join('')}</ul>`
+        : '';
+
+    const firstLesson = modLessons[0] || null;
+    const quizData = typeof getModuleInterviewQuiz === 'function' ? getModuleInterviewQuiz(moduleKey, modLessons) : null;
+
+    const view = document.getElementById('lesson-view');
+    view.innerHTML = `
+        <div class="lesson-header">
+            <span class="module-tag">${escapeHtml(displayMod)} • Module Summary (First Page)</span>
+            <h2>${escapeHtml(summary.title)}</h2>
+            <p style="color:var(--muted); font-size:13px;">${summary.sessions.length} active session(s)${summary.customCount ? ` • Includes ${summary.customCount} uploaded PDF(s)` : ''}</p>
+        </div>
+        <div class="lesson-body">
+            <h3>Module Overview</h3>
+            <p>${escapeHtml(summary.overview)}</p>
+
+            <h3>Topics Covered</h3>
+            ${topicsHtml}
+
+            <h3>Sessions &amp; Materials in This Module</h3>
+            ${sessionsHtml}
+
+            ${summary.conceptsHtml}
+            ${takeawaysHtml}
+        </div>
+        <div class="nav-footer">
+            <button id="summary-quiz-btn" class="btn-secondary" ${quizData ? '' : 'disabled'}>★ Go to Module Quiz${quizData ? ` (${quizData.questions.length} Qs)` : ''}</button>
+            <button id="summary-start-btn" class="btn-primary" ${firstLesson ? '' : 'disabled'}>Start First Session →</button>
+        </div>
+    `;
+
+    view.querySelectorAll('.summary-session-btn[data-lesson-id]').forEach(btn => {
+        btn.addEventListener('click', () => selectLesson(btn.getAttribute('data-lesson-id')));
+    });
+
+    if (firstLesson) {
+        document.getElementById('summary-start-btn').addEventListener('click', () => selectLesson(firstLesson.id));
+    }
+    if (quizData) {
+        document.getElementById('summary-quiz-btn').addEventListener('click', () => openModuleQuiz(moduleKey));
+    }
+
+    renderSidebar();
+}
+
 function openModuleQuiz(moduleName) {
     if (typeof getModuleInterviewQuiz !== 'function') {
         showToast('Interview quiz module failed to load.', 'error');
         return;
     }
 
+    activeSummaryModule = null;
     activeQuizModule = moduleName;
     const saved = moduleQuizResults[moduleName];
     if (saved && saved.lastAnswers && typeof saved.lastAnswers === 'object') {
@@ -613,9 +914,11 @@ function retakeModuleQuiz(moduleName) {
 
 function renderModuleQuizView(moduleName) {
     const modLessons = getModuleLessons(moduleName);
+    const displayMod = getModuleDisplayName(moduleName);
     const quizData = getModuleInterviewQuiz(moduleName, modLessons);
     const saved = moduleQuizResults[moduleName];
     const total = quizData.questions.length;
+    const hasMinQuestions = total >= 20;
 
     const allLessons = getAllLessons();
     const lastModLesson = modLessons[modLessons.length - 1];
@@ -630,6 +933,7 @@ function renderModuleQuizView(moduleName) {
             if (quizDraftAnswers[idx] === q.answer) correctCount += 1;
         });
     }
+    const incorrectCount = quizSubmitted ? (total - correctCount) : 0;
     const percent = total ? Math.round((correctCount / total) * 100) : 0;
     const answeredCount = Object.keys(quizDraftAnswers).filter(k => quizDraftAnswers[k] !== undefined && quizDraftAnswers[k] !== null).length;
 
@@ -642,8 +946,13 @@ function renderModuleQuizView(moduleName) {
                 : 'Review Recommended';
         return `
             <div class="module-quiz-result ${tierClass}">
-                <h3>Score: ${correctCount} / ${total} (${percent}%) — ${tierLabel}</h3>
-                <p>Review the highlighted correct answers and explanations below. You can retake this quiz anytime to improve your score.</p>
+                <h3>Final Score: ${correctCount} / ${total} (${percent}%) — ${tierLabel}</h3>
+                <div class="module-quiz-breakdown">
+                    <span class="stat-correct">✓ Correct: ${correctCount}</span>
+                    <span class="stat-incorrect">✕ Incorrect: ${incorrectCount}</span>
+                    <span class="stat-score">Percentage: ${percent}%</span>
+                </div>
+                <p>Review the highlighted correct answers, your selected answers, and explanations below. You can retake this quiz anytime to improve your score.</p>
                 <div class="module-quiz-actions" style="margin-top:14px;">
                     <button id="mq-retake-top" type="button" class="btn-primary">↻ Retake Quiz</button>
                     ${nextModuleLesson ? `<button id="mq-next-mod-top" type="button" class="btn-secondary">Continue to Next Module →</button>` : ''}
@@ -685,6 +994,7 @@ function renderModuleQuizView(moduleName) {
         const explanationHtml = quizSubmitted ? `
             <div class="module-quiz-explanation ${isCorrect ? 'correct' : 'wrong'}">
                 <strong>${isCorrect ? 'Correct!' : (chosen === undefined ? 'Unanswered.' : 'Incorrect.')}</strong>
+                Your answer: <strong>${chosen !== undefined ? `${String.fromCharCode(65 + chosen)}. ${escapeHtml(q.options[chosen])}` : 'None'}</strong><br />
                 Correct answer: <strong>${String.fromCharCode(65 + q.answer)}. ${escapeHtml(q.options[q.answer])}</strong><br />
                 ${escapeHtml(q.explanation)}
             </div>
@@ -710,19 +1020,27 @@ function renderModuleQuizView(moduleName) {
             ${nextModuleLesson ? `<button id="mq-next-mod-bottom" type="button" class="btn-secondary">Continue to Next Module →</button>` : ''}
         </div>
     ` : `
-        <div id="mq-warning" class="module-quiz-warning"></div>
+        <div id="mq-warning" class="module-quiz-warning">${hasMinQuestions ? '' : 'At least 20 questions are required before this quiz can be submitted.'}</div>
         <div class="module-quiz-actions">
-            <button id="mq-submit-btn" type="button" class="btn-primary">Submit Interview Quiz</button>
+            <button id="mq-submit-btn" type="button" class="btn-primary" ${hasMinQuestions ? '' : 'disabled'}>Submit Quiz</button>
             <button id="mq-clear-btn" type="button" class="btn-secondary">Clear Selections</button>
         </div>
     `;
 
     const view = document.getElementById('lesson-view');
+    const quizHeading = moduleNameOverrides[moduleName]
+        ? `${displayMod} — Module Quiz`
+        : quizData.title;
+    const extraUploads = modLessons.filter(l => l.isCustom);
+    const uploadsNote = extraUploads.length
+        ? `<p style="color:var(--accent); font-size:12.5px; margin-top:4px;">Includes module PDF session(s): ${escapeHtml(extraUploads.map(u => u.pdfName).join(', '))}</p>`
+        : '';
     view.innerHTML = `
         <div class="lesson-header">
-            <span class="module-tag">${escapeHtml(moduleName)} • Interview Preparation</span>
-            <h2>${escapeHtml(quizData.title)}</h2>
+            <span class="module-tag">${escapeHtml(displayMod)} • Module-End Quiz</span>
+            <h2>${escapeHtml(quizHeading)}</h2>
             <p style="color:var(--muted); font-size:13px;">${escapeHtml(quizData.description)}</p>
+            ${uploadsNote}
         </div>
         ${summaryBar}
         ${resultBanner}
@@ -793,6 +1111,11 @@ function renderModuleQuizView(moduleName) {
 
 function submitModuleQuiz(moduleName, quizData) {
     const total = quizData.questions.length;
+    if (total < 20) {
+        const warn = document.getElementById('mq-warning');
+        if (warn) warn.textContent = `At least 20 questions are required before this quiz can be submitted (currently ${total}).`;
+        return;
+    }
     const unanswered = [];
     for (let i = 0; i < total; i += 1) {
         if (quizDraftAnswers[i] === undefined || quizDraftAnswers[i] === null) {

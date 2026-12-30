@@ -128,3 +128,21 @@ body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; background
     .content-area { padding: 20px 16px; }
     .pdf-frame { height: 420px; }
 }
+.module-header-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 12px 6px 16px; }
+.module-header-row .module-header { padding: 0; flex: 1; min-width: 0; word-break: break-word; }
+.module-rename-btn { background: transparent; border: 1px solid transparent; color: var(--muted); border-radius: 6px; padding: 2px 6px; font-size: 12px; cursor: pointer; flex-shrink: 0; line-height: 1.2; }
+.module-rename-btn:hover { color: var(--accent); border-color: var(--border); background: var(--panel-alt); }
+.sidebar-summary-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px 16px; cursor: pointer; border-left: 3px solid transparent; background: rgba(129, 140, 248, 0.06); border-bottom: 1px solid rgba(39, 50, 74, 0.55); transition: 0.2s; }
+.sidebar-summary-item:hover { background: var(--panel-alt); }
+.sidebar-summary-item.active { background: var(--panel-alt); border-left-color: var(--accent-2); }
+.sidebar-summary-icon { color: var(--accent-2); font-size: 13px; line-height: 1.35; }
+.dialog-field select { width: 100%; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); outline: none; font-size: 13.5px; cursor: pointer; }
+.dialog-field select:focus { border-color: var(--accent); }
+.summary-sessions { display: grid; gap: 8px; margin: 12px 0 18px; }
+.summary-session-btn { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; text-align: left; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; color: var(--text); cursor: pointer; font-size: 13.5px; }
+.summary-session-btn:hover { border-color: var(--accent); background: var(--panel-alt); }
+.summary-session-meta { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.module-quiz-breakdown { display: flex; gap: 16px; flex-wrap: wrap; margin: 10px 0 4px; font-size: 13px; }
+.stat-correct { color: var(--success); font-weight: 700; }
+.stat-incorrect { color: var(--danger); font-weight: 700; }
+.stat-score { color: var(--accent); font-weight: 700; }
