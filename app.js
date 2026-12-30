@@ -94,12 +94,84 @@ function applyPdfOverride(lesson) {
     };
 }
 
+function parseSessionNumberFromText(text) {
+    const clean = String(text || '').trim();
+    if (!clean) return null;
+
+    // 1. Explicit "Session X.Y.Z" pattern anywhere in the string
+    const explicit = clean.match(/(?:^|[\s_\-\(\[])session[\s_\-.:#]*(\d+(?:\.\d+)*)(?=[\s_\-:.,\)\]]|$)/i);
+    if (explicit) {
+        return explicit[1].split('.').map(n => parseInt(n, 10));
+    }
+
+    // 2. Leading multi-level number (e.g., "2.10 Advanced KQL" or "1.2.3 Overview")
+    const leading = clean.match(/^(\d+(?:\.\d+)*)(?=[\s_\-:.,\)\]]|$)/);
+    if (leading) {
+        return leading[1].split('.').map(n => parseInt(n, 10));
+    }
+
+    return null;
+}
+
+function getSessionNumberTuple(lesson) {
+    if (!lesson) return null;
+    const fromTitle = parseSessionNumberFromText(lesson.title);
+    if (fromTitle) return fromTitle;
+    const pdfBase = String(lesson.pdfName || '').replace(/\.pdf$/i, '');
+    return parseSessionNumberFromText(pdfBase);
+}
+
+function compareSessionTuples(aTuple, bTuple) {
+    if (aTuple && !bTuple) return -1;
+    if (!aTuple && bTuple) return 1;
+    if (!aTuple && !bTuple) return 0;
+
+    const minLen = Math.min(aTuple.length, bTuple.length);
+    for (let i = 0; i < minLen; i += 1) {
+        if (aTuple[i] !== bTuple[i]) {
+            return aTuple[i] - bTuple[i];
+        }
+    }
+    return aTuple.length - bTuple.length;
+}
+
+function sortModuleSessions(lessons) {
+    return lessons
+        .map((lesson, idx) => ({
+            lesson,
+            idx,
+            tuple: getSessionNumberTuple(lesson)
+        }))
+        .sort((a, b) => {
+            const cmp = compareSessionTuples(a.tuple, b.tuple);
+            return cmp !== 0 ? cmp : a.idx - b.idx;
+        })
+        .map(entry => entry.lesson);
+}
+
 function getAllLessons() {
     const visibleBuiltIns = INITIAL_LESSONS
         .filter(l => !deletedBuiltInIds.includes(l.id))
         .map(applyPdfOverride);
     const visibleCustoms = customLessons.map(applyPdfOverride);
-    return [...visibleBuiltIns, ...visibleCustoms];
+    const combined = [...visibleBuiltIns, ...visibleCustoms];
+
+    // Group by canonical module order and sort only the sessions inside each module
+    const moduleOrder = [];
+    const grouped = {};
+    for (const lesson of combined) {
+        if (!grouped[lesson.module]) {
+            grouped[lesson.module] = [];
+            moduleOrder.push(lesson.module);
+        }
+        grouped[lesson.module].push(lesson);
+    }
+
+    const ordered = [];
+    for (const mod of moduleOrder) {
+        ordered.push(...sortModuleSessions(grouped[mod]));
+    }
+    return ordered;
 }
 
 function getModuleLessons(moduleName) {
